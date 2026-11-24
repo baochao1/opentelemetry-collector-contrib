@@ -8,10 +8,10 @@
 
 dist:
   module: github.com/open-telemetry/opentelemetry-collector-contrib/cmd/otelcontribcol
-  name: otelcontribcol
+  name: otelcol-minimal
   description: Local OpenTelemetry Collector Contrib binary, testing only.
   version: 0.167.0-dev
-  output_path: ./cmd/otelcontribcol
+  output_path: ./cmd/otelcol-minimal
 
 extensions:
   - gomod: go.opentelemetry.io/collector/extension/zpagesextension v0.167.0

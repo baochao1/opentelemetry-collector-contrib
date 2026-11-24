@@ -1,0 +1,96 @@
+# OpenTelemetry Collector - NginxOS 发行包
+# 接收 OTLP (gRPC + HTTP) -> 转发 Langfuse (OTLP/HTTP) + 本地文件落盘
+#
+# 环境变量（可在启动前 export 覆盖默认值）：
+#   LANGFUSE_HOST        Langfuse 地址，如 https://langfuse.example.com（不带尾部斜杠）
+#   LANGFUSE_PUBLIC_KEY  Langfuse 项目 Public Key
+#   LANGFUSE_SECRET_KEY  Langfuse 项目 Secret Key
+#
+# 本地落盘目录：./data/ （NDJSON，按大小轮转，保留 30 天 / 100 个备份）
+# 接收端口：gRPC 3000 / HTTP 3001；发送端口由 LANGFUSE_HOST 决定（如 http://host:13000）
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:3000
+      http:
+        endpoint: 0.0.0.0:3001
+
+processors:
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+    send_batch_max_size: 1024
+
+exporters:
+  # 转发到 Langfuse（OTLP/HTTP，Basic 认证）
+  # Langfuse v3+ 原生 OTLP 端点按信号分路径：
+  #   traces:  {host}/api/public/otel/v1/traces
+  #   metrics: {host}/api/public/otel/v1/metrics
+  #   logs:    {host}/api/public/otel/v1/logs
+  otlphttp/langfuse:
+    traces_endpoint: ${env:LANGFUSE_HOST}/api/public/otel/v1/traces
+    metrics_endpoint: ${env:LANGFUSE_HOST}/api/public/otel/v1/metrics
+    logs_endpoint: ${env:LANGFUSE_HOST}/api/public/otel/v1/logs
+    auth:
+      authenticator: basicauth/langfuse
+    compression: gzip
+    sending_queue:
+      enabled: true
+      queue_size: 4096
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+
+  # 本地文件落盘（NDJSON，按大小轮转）
+  # format 说明：
+  #   json  - OTLP JSON（NDJSON），可读性好，可直接 jq 分析；traceId/spanId 为 hex 字符串
+  #   proto - 长度前缀 protobuf 帧，与线上 pb 编码一致（精确回放原始字节用）
+  # 切换 proto 时建议把 path 改为 ./data/telemetry.pb
+  file/local:
+    path: ./data/telemetry.json
+    create_directory: true
+    rotation:
+      max_megabytes: 100
+      max_days: 30
+      max_backups: 100
+      localtime: true
+    format: json
+    flush_interval: 5s
+
+extensions:
+  basicauth/langfuse:
+    client_auth:
+      username: ${env:LANGFUSE_PUBLIC_KEY}
+      password: ${env:LANGFUSE_SECRET_KEY}
+
+service:
+  extensions: [basicauth/langfuse]
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      # normal 级别才输出 otelcol_receiver_accepted_* / otelcol_exporter_sent_* 等数据面指标
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: 8888
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/langfuse, file/local]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/langfuse, file/local]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/langfuse, file/local]

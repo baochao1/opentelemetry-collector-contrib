@@ -53,3 +53,12 @@ go.work*
 
 # API compatibility snapshots
 /internal/data/apidiff/
+
+# Local otelcol-minimal build artifacts (regenerable via OCB)
+/output/otelcol-minimal/
+/output/otelcol-nginxos/
+/output/*.tar.gz
+
+# IDE assistant data
+/.codebuddy/
+/.playwright-mcp/
