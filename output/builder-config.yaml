@@ -11,7 +11,7 @@ dist:
   name: otelcol-minimal
   description: Local OpenTelemetry Collector Contrib binary, testing only.
   version: 0.165.1-dev
-  output_path: ./otelcol-minimal  
+  output_path: ./output/otelcol-minimal
 
 exporters:
   - gomod: go.opentelemetry.io/collector/exporter/debugexporter v0.165.0
@@ -20,8 +20,11 @@ exporters:
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/exporter/fileexporter v0.165.1
 
 processors:
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v0.165.1
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/local/langfuseprocessor v0.0.0
+    path: ./docs/custom/langfuse/processor
   - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.165.0
-  
+
 receivers:
   - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.165.0
 
@@ -32,4 +35,3 @@ providers:
   - gomod: go.opentelemetry.io/collector/confmap/provider/envprovider v1.71.0
   - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.71.0
   - gomod: go.opentelemetry.io/collector/confmap/provider/yamlprovider v1.71.0
-
