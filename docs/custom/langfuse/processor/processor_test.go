@@ -3,6 +3,7 @@ package langfuseprocessor
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -270,5 +271,122 @@ func TestRealtimeTraceInputExcludesModelHistory(t *testing.T) {
 	}
 	if got := attribute(generation.Attributes(), observation+"input"); got != raw {
 		t.Fatalf("generation input changed: %q", got)
+	}
+}
+
+// testClock returns a timestamp offset from wall clock so it survives the
+// plausibility window enforced by project().
+func testClock(offset time.Duration) pcommon.Timestamp {
+	return pcommon.Timestamp(time.Now().Add(offset).UnixNano())
+}
+
+/*
+ * TestRealtimeRejectsFutureRootBoundary reproduces the production incident
+ * where agents mis-derived startTimeUnixNano and shifted it by whole hours. Such
+ * a span used to seed the run envelope, pinning the root span days ahead of the
+ * events it contains and making the row unmergeable in ClickHouse.
+ */
+func TestRealtimeRejectsFutureRootBoundary(t *testing.T) {
+	state := realtimeTraceIO{}
+	grouping := Grouping{Mode: "standalone_generations", Namespace: "test", RunAttribute: "service.run", TenantAttribute: "service.tenant"}
+	td := fixture(1, "same")
+	spans := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	span := spans.At(0)
+	span.SetStartTimestamp(testClock(8 * time.Hour))
+	span.SetEndTimestamp(testClock(9 * time.Hour))
+	grouping.apply(span)
+	state.project(td)
+	if spans.Len() != 1 {
+		t.Fatalf("a shifted span must not produce a root, got %d spans", spans.Len())
+	}
+	b := state.runs[span.TraceID()]
+	if b.sealed {
+		t.Fatal("run must stay unsealed so a later trustworthy batch can seed it")
+	}
+	if b.rejected != 1 {
+		t.Fatalf("rejected = %d, want 1", b.rejected)
+	}
+}
+
+/*
+ * TestRealtimeRootIgnoresShiftedSiblingBatch keeps the good case intact: a
+ * plausible batch pins the envelope, and a later shifted copy of the same run
+ * must not widen it.
+ */
+func TestRealtimeRootIgnoresShiftedSiblingBatch(t *testing.T) {
+	state := realtimeTraceIO{}
+	grouping := Grouping{Mode: "standalone_generations", Namespace: "test", RunAttribute: "service.run", TenantAttribute: "service.tenant"}
+
+	good := fixture(1, "same")
+	gs := good.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	g := gs.At(0)
+	start, end := testClock(-3*time.Minute), testClock(-2*time.Minute)
+	g.SetStartTimestamp(start)
+	g.SetEndTimestamp(end)
+	grouping.apply(g)
+	state.project(good)
+	if gs.Len() != 2 {
+		t.Fatalf("want generation and root, got %d", gs.Len())
+	}
+	root := gs.At(1)
+	if root.StartTimestamp() != start || root.EndTimestamp() != end {
+		t.Fatalf("root envelope = %d/%d, want %d/%d", root.StartTimestamp(), root.EndTimestamp(), start, end)
+	}
+
+	shifted := fixture(2, "same")
+	ss := shifted.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	s := ss.At(0)
+	s.SetStartTimestamp(testClock(16 * time.Hour))
+	s.SetEndTimestamp(testClock(17 * time.Hour))
+	grouping.apply(s)
+	state.project(shifted)
+	if ss.Len() != 1 {
+		t.Fatalf("shifted batch must not re-emit a root, got %d spans", ss.Len())
+	}
+	b := state.runs[s.TraceID()]
+	if b.first != start || b.last != end {
+		t.Fatalf("envelope moved to %d/%d, want %d/%d", b.first, b.last, start, end)
+	}
+}
+
+/*
+ * TestRealtimeRootStableAcrossBatches is the merge-safety guarantee: every batch
+ * of one run must stamp the root with an identical envelope so
+ * ReplacingMergeTree can collapse the re-sends into a single row.
+ */
+func TestRealtimeRootStableAcrossBatches(t *testing.T) {
+	state := realtimeTraceIO{}
+	grouping := Grouping{Mode: "standalone_generations", Namespace: "test", RunAttribute: "service.run", TenantAttribute: "service.tenant"}
+	var first, last pcommon.Timestamp
+	for i := byte(1); i <= 4; i++ {
+		td := fixture(i, "same")
+		spans := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+		span := spans.At(0)
+		span.SetStartTimestamp(testClock(time.Duration(i) * time.Second))
+		span.SetEndTimestamp(testClock(time.Duration(i)*time.Second + 5*time.Second))
+		grouping.apply(span)
+		state.project(td)
+		/*
+		 * The root is emitted once, by the batch that opens the run. Later batches
+		 * only point their generation at the same root ID, which is what keeps the
+		 * write-back timestamp stable.
+		 */
+		if i == 1 {
+			if spans.Len() != 2 {
+				t.Fatalf("first batch must emit a root, got %d spans", spans.Len())
+			}
+			root := spans.At(1)
+			first, last = root.StartTimestamp(), root.EndTimestamp()
+		} else if spans.Len() != 1 {
+			t.Fatalf("batch %d must not re-emit a root, got %d spans", i, spans.Len())
+		}
+		if spans.At(0).ParentSpanID() != realtimeRootID(spans.At(0).TraceID()) {
+			t.Fatalf("batch %d generation points at the wrong root", i)
+		}
+		b := state.runs[spans.At(0).TraceID()]
+		if b.first != first || b.last != last {
+			t.Fatalf("batch %d moved the envelope: %d/%d, want %d/%d",
+				i, b.first, b.last, first, last)
+		}
 	}
 }

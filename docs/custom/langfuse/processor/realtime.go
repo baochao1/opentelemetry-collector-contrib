@@ -13,6 +13,16 @@ import (
 const realtimeRetention = 30 * time.Minute
 const maxRealtimeRuns = 1024
 
+/*
+ * realtimeClockSkew bounds how far a span timestamp may sit ahead of wall clock
+ * before it is rejected. Production incident: agents that mis-derived
+ * startTimeUnixNano sent run boundaries shifted by whole hours (+8h, +16h...).
+ * Such a value seeded the envelope, stayed pinned for every later batch, and
+ * made the root span carry a timestamp days ahead of its own events, which
+ * ReplacingMergeTree could never collapse.
+ */
+const realtimeClockSkew = time.Hour
+
 type realtimeTraceIO struct {
 	mu        sync.Mutex
 	runs      map[pcommon.TraceID]runBounds
@@ -26,6 +36,12 @@ type runBounds struct {
 	firstID, lastID   string
 	input, output     string
 	seen              time.Time
+	/*
+	 * rejected counts spans dropped from this batch for carrying an implausible
+	 * timestamp. They must not contribute to the envelope, otherwise one shifted
+	 * span drags the root into the future for the lifetime of the run.
+	 */
+	rejected int
 }
 
 func populateRealtimeFallback(attrs pcommon.Map) {
@@ -98,19 +114,35 @@ func (r *realtimeTraceIO) project(td ptrace.Traces) {
 				}
 				original := attribute(attrs, metadata+"original_otel_trace_id") + attribute(attrs, metadata+"original_otel_span_id")
 				start, end := span.StartTimestamp(), span.EndTimestamp()
-				if b.firstID == "" || start < b.inputAt || (start == b.inputAt && original < b.firstID) {
-					b.inputAt, b.firstID, b.input = start, original, attribute(attrs, observation+"input")
-				}
-				if b.lastID == "" || end > b.outputAt || (end == b.outputAt && original > b.lastID) {
-					b.outputAt, b.lastID, b.output = end, original, attribute(attrs, observation+"output")
+				/*
+				 * Drop spans whose envelope sits more than realtimeClockSkew
+				 * ahead of wall clock. They stay linked to the root so the trace
+				 * structure is intact, but they must not widen the run envelope:
+				 * one shifted span used to seed inputAt/outputAt and pin the root
+				 * days ahead of the events it contains.
+				 */
+				if !plausibleTimestamp(start, now) || !plausibleTimestamp(end, now) {
+					b.rejected++
+				} else {
+					if b.firstID == "" || start < b.inputAt || (start == b.inputAt && original < b.firstID) {
+						b.inputAt, b.firstID, b.input = start, original, attribute(attrs, observation+"input")
+					}
+					if b.lastID == "" || end > b.outputAt || (end == b.outputAt && original > b.lastID) {
+						b.outputAt, b.lastID, b.output = end, original, attribute(attrs, observation+"output")
+					}
 				}
 				if !b.sealed {
-					b.first, b.last = b.inputAt, b.outputAt
+					// Only adopt an envelope built from trustworthy spans. firstID is
+					// empty when every span in the batch was rejected, and adopting
+					// that would stamp the root at the zero time.
+					if b.firstID != "" && b.lastID != "" {
+						b.first, b.last = b.inputAt, b.outputAt
+					}
 				}
 				b.seen = now
 				r.runs[id] = b
 				root, exists := roots[id]
-				if !exists && !b.sealed {
+				if !exists && !b.sealed && b.firstID != "" {
 					root = spans.AppendEmpty()
 					roots[id] = root
 					root.SetTraceID(id)
@@ -150,6 +182,19 @@ func (r *realtimeTraceIO) project(td ptrace.Traces) {
 		b.sealed = true
 		r.runs[id] = b
 	}
+}
+
+/*
+ * plausibleTimestamp reports whether ts can be trusted as an event time.
+ * A zero value means the sender did not supply one, which is not corruption.
+ * Anything beyond realtimeClockSkew in the future is treated as upstream
+ * corruption rather than latency.
+ */
+func plausibleTimestamp(ts pcommon.Timestamp, now time.Time) bool {
+	if ts == 0 {
+		return true
+	}
+	return !time.Unix(0, int64(ts)).After(now.Add(realtimeClockSkew))
 }
 
 func realtimeOutputPreview(raw string) string {
