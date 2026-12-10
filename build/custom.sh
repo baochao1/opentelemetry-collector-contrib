@@ -11,8 +11,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_NAME="otelcol-langfuse"
-VERSION="0.165.1"
 BUILD_DIR="$ROOT/.build"
+# 版本号从 builder-config.yaml 的 dist.version 读取，避免与配置文件漂移
+VERSION="$(grep -E '^[[:space:]]+version:' "$ROOT/cmd/custom/$DIST_NAME/builder-config.yaml" | head -1 | sed -E 's/.*version:[[:space:]]*//' | sed -E 's/-dev$//')"
 OCB_DIR="$BUILD_DIR/ocb/$DIST_NAME"
 STAGE_DIR="$BUILD_DIR/stage/$DIST_NAME"
 PKG_SRC="$ROOT/cmd/custom/$DIST_NAME/package"
@@ -42,14 +43,34 @@ if [ "$TASK" != "package" ]; then
     fi
     if [ -z "$OCB" ]; then
         echo "[ERROR] 未找到 ocb/builder，请先安装："
-        echo "  go install go.opentelemetry.io/collector/cmd/builder@v0.165.0"
+        echo "  go install go.opentelemetry.io/collector/cmd/builder@v0.167.0"
         exit 1
     fi
     echo "    使用: $OCB"
     rm -rf "$OCB_DIR"
     # ocb 用非递归 mkdir 创建 output_path 的末级目录，父目录必须预先存在
     mkdir -p "$(dirname "$OCB_DIR")"
-    ( cd "$ROOT" && "$OCB" --config "$ROOT/cmd/custom/$DIST_NAME/builder-config.yaml" )
+
+    # contrib 组件处于 dev 周期时其 v0.167.0 标签尚未发布，必须把仓库内的本地模块
+    # replace 进去，否则 ocb 会去远端找不存在的标签。做法与 make genotelcontribcol 一致。
+    CFG_IN="$ROOT/cmd/custom/$DIST_NAME/builder-config.yaml"
+    CFG_RESOLVED="$BUILD_DIR/builder-config-replaced.yaml"
+    cp "$CFG_IN" "$CFG_RESOLVED"
+
+    # replace 路径相对“ocb 生成模块所在目录”解析，按目录层级回退到仓库根
+    DEPTH=$(echo "${OCB_DIR#$ROOT/}" | awk -F/ '{print NF}')
+    PREFIX=""
+    for _ in $(seq 1 "$DEPTH"); do PREFIX="$PREFIX../"; done
+
+    MOD_COUNT=0
+    while IFS= read -r mod_file; do
+        mod_dir=$(dirname "${mod_file#$ROOT}")
+        echo "  - github.com/open-telemetry/opentelemetry-collector-contrib$mod_dir => $PREFIX$mod_dir" >> "$CFG_RESOLVED"
+        MOD_COUNT=$((MOD_COUNT + 1))
+    done < <(find "$ROOT" -name go.mod -type f | sort -u)
+    echo "    注入 replaces: $MOD_COUNT 个本地模块"
+
+    ( cd "$ROOT" && "$OCB" --config "$CFG_RESOLVED" )
 
     echo "==> [2/3] 交叉编译 linux/amd64"
     (

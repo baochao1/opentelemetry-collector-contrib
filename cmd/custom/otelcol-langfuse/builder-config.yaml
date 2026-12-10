@@ -11,35 +11,45 @@
 #       https://github.com/open-telemetry/opentelemetry-collector-releases
 #
 # 产物输出到 .build/（整个目录已 gitignore，不污染源码树）。
+#
+# 版本策略：组件版本必须与当前 checkout 的 upstream main 保持一致
+#       （collector core v0.167.0 / confmap v1.73.0），否则会在生成的 go.mod 里
+#       拉入两套 pdata，rebase 上游后容易出现编译或行为不一致。
+#       同步 upstream 时，这里与 cmd/otelcontribcol/builder-config.yaml 一并更新。
 
 dist:
   module: github.com/open-telemetry/opentelemetry-collector-contrib/cmd/otelcontribcol
   name: otelcol-langfuse
   description: Custom OpenTelemetry Collector distribution for Langfuse ingestion.
-  version: 0.165.1-dev
+  version: 0.167.0-dev
   # 相对当前工作目录（即仓库根目录）解析，不是相对本配置文件
   output_path: ./.build/ocb/otelcol-langfuse
 
 exporters:
-  - gomod: go.opentelemetry.io/collector/exporter/debugexporter v0.165.0
-  - gomod: go.opentelemetry.io/collector/exporter/otlpexporter v0.165.0
-  - gomod: go.opentelemetry.io/collector/exporter/otlphttpexporter v0.165.0
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/exporter/fileexporter v0.165.1
+  - gomod: go.opentelemetry.io/collector/exporter/debugexporter v0.167.0
+  - gomod: go.opentelemetry.io/collector/exporter/otlpexporter v0.167.0
+  - gomod: go.opentelemetry.io/collector/exporter/otlphttpexporter v0.167.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/exporter/fileexporter v0.167.0
 
 processors:
-  - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.165.0
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v0.165.1
+  - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.167.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v0.167.0
   # 自研组件：path 相对仓库根目录解析，ocb 会在生成的 go.mod 里写入 replace 指令
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/local/langfuseprocessor v0.0.0
     path: ./pkg/custom/langfuseprocessor
 
 receivers:
-  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.165.0
+  # 注意：otlpreceiver 走 1.x 版本线（v1.73.0），不是 v0.167.0
+  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0
 
 extensions:
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/basicauthextension v0.165.1
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/basicauthextension v0.167.0
 
 providers:
-  - gomod: go.opentelemetry.io/collector/confmap/provider/envprovider v1.71.0
-  - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.71.0
-  - gomod: go.opentelemetry.io/collector/confmap/provider/yamlprovider v1.71.0
+  - gomod: go.opentelemetry.io/collector/confmap/provider/envprovider v1.73.0
+  - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.73.0
+  - gomod: go.opentelemetry.io/collector/confmap/provider/yamlprovider v1.73.0
+# contrib 组件的 v0.167.0 尚未发布到远端（upstream 处于 dev 周期）。
+# 构建脚本会把仓库内所有本地 go.mod 的 replace 追加到此，令 contrib 组件
+# 使用本仓库工作副本而非远端标签，与 `make genotelcontribcol` 的做法一致。
+replaces:

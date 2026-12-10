@@ -8,8 +8,11 @@ $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
 $distName = "otelcol-langfuse"
-$version = "0.165.1"
 $buildDir = Join-Path $root ".build"
+
+# 版本号从 builder-config.yaml 的 dist.version 读取，避免与配置文件漂移
+$distVersion = (Select-String -Path (Join-Path $root "cmd\custom\$distName\builder-config.yaml") -Pattern '^\s*version:\s*(\S+)').Matches[0].Groups[1].Value
+$version = ($distVersion -replace '-dev$', '')
 $ocbDir = Join-Path $buildDir "ocb\$distName"
 $stageDir = Join-Path $buildDir "stage\$distName"
 $pkgSrc = Join-Path $root "cmd\custom\$distName\package"
@@ -40,15 +43,33 @@ if ($task -ne "package") {
         }
     }
     if (-not $ocbCmd) {
-        Write-Error "未找到 ocb/builder，请先安装: go install go.opentelemetry.io/collector/cmd/builder@v0.165.0"
+        Write-Error "未找到 ocb/builder，请先安装: go install go.opentelemetry.io/collector/cmd/builder@v0.167.0"
     }
     Write-Host "    使用: $ocbCmd"
     if (Test-Path $ocbDir) { Remove-Item $ocbDir -Recurse -Force }
     # ocb 用非递归 mkdir 创建 output_path 的末级目录，父目录必须预先存在
     New-Item -ItemType Directory -Path (Split-Path -Parent $ocbDir) -Force | Out-Null
+
+    # contrib 组件处于 dev 周期时其 v0.167.0 标签尚未发布，必须把仓库内的本地模块
+    # replace 进去，否则 ocb 会去远端找不存在的标签。做法与 make genotelcontribcol 一致。
+    $cfgIn = Join-Path $root "cmd\custom\$distName\builder-config.yaml"
+    $cfgResolved = Join-Path $buildDir "builder-config-replaced.yaml"
+    Copy-Item $cfgIn $cfgResolved -Force
+    $modDirs = Get-ChildItem $root -Recurse -Filter go.mod -File |
+        ForEach-Object { $_.Directory.FullName.Substring($root.Length).Replace('\', '/') } |
+        Sort-Object -Unique
+    # replace 路径相对“ocb 生成模块所在目录”（即 $ocbDir）解析，需按目录层级回退到仓库根
+    $depth = ($ocbDir.Substring($root.Length).Split([char[]]@('\', '/'), [StringSplitOptions]::RemoveEmptyEntries)).Count
+    $prefix = ("../" * $depth).TrimEnd('/')
+    foreach ($modDir in $modDirs) {
+        "  - github.com/open-telemetry/opentelemetry-collector-contrib$modDir => $prefix$modDir" |
+            Add-Content -Path $cfgResolved -Encoding utf8
+    }
+    Write-Host "    注入 replaces: $($modDirs.Count) 个本地模块"
+
     Push-Location $root
     try {
-        & $ocbCmd --config (Join-Path $root "cmd\custom\$distName\builder-config.yaml")
+        & $ocbCmd --config $cfgResolved
     } finally {
         Pop-Location
     }

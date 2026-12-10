@@ -129,6 +129,49 @@ go install go.opentelemetry.io/collector/cmd/builder@v0.165.0
 > **必须交叉编译**：`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`。脚本已内置；
 > 手工编译时遗漏会产出 Windows PE，部署到 Linux 报「无法执行二进制文件」。
 
+### 与上游同步（rebase）
+
+本仓库是 fork，定制代码全部位于纯新增路径，同步 upstream 时冲突面极小。
+
+```bash
+git remote add upstream https://github.com/open-telemetry/opentelemetry-collector-contrib.git  # 仅首次
+git fetch upstream main          # 只同步 main，不拉 tags
+git rebase upstream/main
+```
+
+**已知唯一冲突点**：`cmd/otelcontribcol/builder-config.yaml`（上游文件，被本地改为
+`otelcol-minimal`）。解决方式：
+
+```bash
+git checkout upstream/main -- cmd/otelcontribcol/builder-config.yaml
+# 然后只改两行：name: otelcol-minimal、output_path: ./cmd/otelcol-minimal
+git add cmd/otelcontribcol/builder-config.yaml && git rebase --continue
+```
+
+**同步后必须做的版本对齐**（否则构建会失败或混版本）：
+
+1. `cmd/custom/otelcol-langfuse/builder-config.yaml` 里所有组件版本升到与新 upstream 一致
+2. `pkg/custom/langfuseprocessor/go.mod` 同步升级：
+   ```bash
+   cd pkg/custom/langfuseprocessor
+   go get go.opentelemetry.io/collector/component@v<新> \
+          go.opentelemetry.io/collector/consumer@v<新> \
+          go.opentelemetry.io/collector/pdata@v<新> \
+          go.opentelemetry.io/collector/processor@v<新> \
+          go.opentelemetry.io/collector/processor/processorhelper@v<新>
+   go mod tidy && go test -count=1 ./...
+   ```
+3. 构建脚本会**自动**从 `dist.version` 取版本号，无需手改。（实测：从 v0.165.x 同步到 v0.167.0 后，`go test` 全通过，无 API 破坏。）
+
+### 两个版本坑（实测）
+
+1. **`otlpreceiver` 走 1.x 版本线**（v1.73.0），不是 v0.167.0。写错会报
+   `unknown revision receiver/otlpreceiver/v0.167.0`。
+2. **contrib 组件的 dev 版本尚未发布到远端**（如 `transformprocessor@v0.167.0`
+   在 upstream 处于 dev 周期时不存在）。因此构建脚本会仿照 `make genotelcontribcol`
+   的做法，把仓库内所有本地 `go.mod` 注入 `replaces:`，让 contrib 组件使用
+   本地工作副本。`builder-config.yaml` 末尾预留了空的 `replaces:` 供追加。
+
 ### 构建脚本的两个必要细节（实测踩坑）
 
 1. **`output_path` 相对当前工作目录解析**，不是相对 `builder-config.yaml`。
@@ -139,17 +182,20 @@ go install go.opentelemetry.io/collector/cmd/builder@v0.165.0
 3. **ocb 的可执行文件名是 `builder`**（`go install .../cmd/builder` 的产物），不是 `ocb`。
    脚本按 `ocb` → `ocb.exe` → `builder` → `builder.exe` → `$GOPATH/bin` 依次查找。
 
-### 实测构建结果（2026-12-10）
+### 实测构建结果（2026-12-10，rebase 到 upstream main 后）
 
 | 项 | 值 |
 |---|---|
+| 上游基线 | upstream/main（collector v0.167.0-dev, confmap v1.73.0） |
 | ocb 版本 | v0.165.0 |
 | Go | go1.27.1 windows/amd64 |
-| ocb 生成耗时 | 约 55s（含下载模块） |
-| 产物 | `.build/otelcol-langfuse-0.165.1-linux-amd64.tar.gz`，15.1 MB |
-| 二进制 | ELF 64-bit LSB x86-64，47.9 MB，`CGO_ENABLED=0` |
+| 注入 replaces | 364 个本地模块 |
+| 产物 | `.build/otelcol-langfuse-0.167.0-linux-amd64.tar.gz`，16.2 MB |
+| 二进制 | ELF 64-bit LSB x86-64，`CGO_ENABLED=0` |
+| 解析版本 | pdata v1.73.0、otlpreceiver v1.73.0、fileexporter v0.167.0（本地） |
 | 配置校验 | `otelcol-langfuse validate --config ...` 返回 0 |
 | 组件确认 | 二进制中含 `langfuse_tree` / `basicauth` / `fileexporter` / `otlphttp` |
+| 单元测试 | `go test -count=1 ./...` 通过 |
 
 > 注意：`otelcol-langfuse` 没有 `--dry-run` flag，校验配置用 `validate` 子命令。
 
