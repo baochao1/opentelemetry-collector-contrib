@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenTelemetry Collector 停止脚本 - NginxOS 发行包
+# OpenTelemetry Collector 停止脚本 - otelcol-langfuse 发行包
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PID_FILE="$SCRIPT_DIR/otelcol.pid"

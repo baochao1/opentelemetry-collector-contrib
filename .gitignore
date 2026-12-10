@@ -54,10 +54,14 @@ go.work*
 # API compatibility snapshots
 /internal/data/apidiff/
 
-# Local otelcol-minimal build artifacts (regenerable via OCB)
-/output/otelcol-minimal/
-/output/otelcol-nginxos/
-/output/*.tar.gz
+# Custom distribution build artifacts (regenerable: build/custom.sh)
+/.build/
+
+# Python bytecode caches
+__pycache__/
+
+# Legacy custom build output (superseded by .build/)
+/output/
 
 # IDE assistant data
 /.codebuddy/

@@ -1,16 +1,18 @@
-# OpenTelemetry Collector - NginxOS 发行包
+# OpenTelemetry Collector - otelcol-langfuse 发行包
 
-接收 OTel 数据（OTLP gRPC + HTTP），转发到 Langfuse，同时本地落盘一份（NDJSON），为后续适配做准备。
+接收 OTel 数据（OTLP gRPC + HTTP），经 `langfuse_tree` processor 归一后转发到 Langfuse，
+同时本地落盘一份（NDJSON），便于回放。
 
 ## 包内容
 
 ```
-otelcol-nginxos/
-├── otelcol-minimal              # Collector 二进制 (linux/amd64, CGO disabled)
+otelcol-langfuse/
+├── otelcol-langfuse             # Collector 二进制 (linux/amd64, CGO disabled)
 ├── config/
 │   └── otel-collector-config.yaml  # 主配置
 ├── start.sh                     # 启动脚本
 ├── stop.sh                      # 停止脚本
+├── replay.py                    # OTLP NDJSON 回放脚本
 ├── data/                        # 本地落盘目录（运行时生成）
 └── logs/                        # 运行日志（运行时生成）
 ```
@@ -18,9 +20,9 @@ otelcol-nginxos/
 ## 快速开始
 
 ```bash
-tar -xzf otelcol-nginxos-<version>-linux-amd64.tar.gz
-cd otelcol-nginxos
-chmod +x otelcol-minimal start.sh stop.sh
+tar -xzf otelcol-langfuse-<version>-linux-amd64.tar.gz
+cd otelcol-langfuse
+chmod +x otelcol-langfuse start.sh stop.sh
 
 # 方式一：环境变量（发送端口写在 HOST 里，如 http://host:13000）
 export LANGFUSE_HOST="http://langfuse.example.com:13000"
@@ -97,9 +99,16 @@ python3 replay.py --host ... --pk ... --sk ... --dry-run data/telemetry-*.json
 
 说明：
 
-- 脚本每 200 个 resourceSpans 合并为一个请求，gzip 压缩 + Basic 认证发送到 `{host}/api/public/otel/v1/<signal>`
+- 脚本把每 200 个 resourceSpans 合并为一个请求，gzip 压缩 + Basic 认证发送到 `{host}/api/public/otel/v1/<signal>`
 - 回放期间用 `curl http://127.0.0.1:8888/metrics | grep exporter_sent_spans` 观察发送量；在 Langfuse 侧用 traces/observations 数量变化确认入库
 - 大 payload 回放注意 Langfuse 侧 Kafka `max.message.bytes`（单条消息过大时 worker 会丢弃记录，需按 topic 调大上限）
+
+> **对接 Langfuse 自身 OTLP 端点时的实测限制**（回放前请先读）：
+> - Langfuse 的 `/api/public/otel/v1/traces` 对**单请求多 span 会静默丢弃**：HTTP 返 200 但只有部分 span 入库。
+>   需改为 **1 请求 = 1 span**（自行按 span 拆分，或降低批量）。
+> - 单个 span 的字段过大也会丢：`input` 类字段截断到 **8KB**、span 整体压到 **12KB** 内。
+> - 发送过快会丢：保留 **0.15~0.25s** 间隔，用 4~8 路并发提升吞吐，不要无间隔灌。
+> - `langfuse.observation.type` 必须小写（`agent`/`event`/`tool`/`generation`），大写会被降级为 `SPAN`。
 
 ## 端口清单
 
@@ -113,7 +122,8 @@ python3 replay.py --host ... --pk ... --sk ... --dry-run data/telemetry-*.json
 
 ## 版本
 
-- Collector: otelcol-minimal v0.165.1-dev（基于 OpenTelemetry Collector v0.165.0 core + contrib fileexporter v0.165.1）
-- 内置自定义 `langfuse_tree` processor：从 GENERATION span 的 `output.tool_calls` 自动合成 TOOL 子 span（Langfuse observations 中 type=TOOL）
+- Collector: otelcol-langfuse v0.165.1-dev（基于 OpenTelemetry Collector v0.165.0 core + contrib v0.165.1）
+- 内置自定义 `langfuse_tree` processor：属性归一（type 小写）、按 run 重算 trace/span ID、
+  从 GENERATION 的 `output.tool_calls` 合成 TOOL 子 span、实时 run 收敛与异常时间戳拒绝
 - 构建信息: CGO_ENABLED=0, linux/amd64, -trimpath -ldflags "-s -w"
-- 构建日期: 2026-12-08
+- 构建方式: `./build/custom.sh`（源码与构建说明见仓库 `CUSTOM.md`）

@@ -54,7 +54,7 @@ func TestNormalize(t *testing.T) {
 		cfg.normalize(td)
 		cfg.normalize(td)
 		if td.SpanCount() != 3 {
-			t.Fatalf("expected one generation and two events, got %d", td.SpanCount())
+			t.Fatalf("expected one generation and two tool spans, got %d", td.SpanCount())
 		}
 		spans := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
 		parent := spans.At(0)
@@ -70,10 +70,10 @@ func TestNormalize(t *testing.T) {
 		for i := 1; i < 3; i++ {
 			child := spans.At(i)
 			if child.TraceID() != parent.TraceID() || child.ParentSpanID() != parent.SpanID() || child.StartTimestamp() != 100 || child.EndTimestamp() != 100 {
-				t.Fatal("incorrect event relationship or timing")
+				t.Fatal("incorrect tool span relationship or timing")
 			}
-			if v, _ := child.Attributes().Get("langfuse.observation.type"); v.Str() != "event" {
-				t.Fatal("expected event")
+			if v, _ := child.Attributes().Get("langfuse.observation.type"); v.Str() != "tool" {
+				t.Fatal("expected tool")
 			}
 		}
 	}

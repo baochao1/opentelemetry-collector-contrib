@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenTelemetry Collector 启动脚本 - NginxOS 发行包
+# OpenTelemetry Collector 启动脚本 - otelcol-langfuse 发行包
 # 用法: ./start.sh [LANGFUSE_HOST LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY]
 #   或通过环境变量: LANGFUSE_HOST=... LANGFUSE_PUBLIC_KEY=... LANGFUSE_SECRET_KEY=... ./start.sh
 
@@ -8,7 +8,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-BIN="$SCRIPT_DIR/otelcol-minimal"
+BIN="$SCRIPT_DIR/otelcol-langfuse"
 CONF="$SCRIPT_DIR/config/otel-collector-config.yaml"
 LOG_DIR="$SCRIPT_DIR/logs"
 PID_FILE="$SCRIPT_DIR/otelcol.pid"

@@ -1,17 +1,23 @@
-# NOTE:
-# This builder configuration is NOT used to build any official binary.
-# To see the builder manifests used for official binaries,
-# check https://github.com/open-telemetry/opentelemetry-collector-releases
+# 定制发行版构建描述：otelcol-langfuse
 #
-# For the OpenTelemetry Collector Contrib official distribution sources, check
-# https://github.com/open-telemetry/opentelemetry-collector-releases/tree/main/distributions/otelcol-contrib
+# 用途：构建一个只包含 Langfuse 接入所需组件的最小 collector，
+#       并内置本仓库自研的 langfuse_tree processor（源码在 pkg/custom/langfuseprocessor）。
+#
+# 构建（在仓库根目录执行）：
+#   ocb --config cmd/custom/otelcol-langfuse/builder-config.yaml
+#   然后交叉编译，见 cmd/custom/otelcol-langfuse/README.md
+#
+# NOTE: 这个配置不用于构建任何官方二进制。官方发行版清单见
+#       https://github.com/open-telemetry/opentelemetry-collector-releases
+#
+# 产物输出到 .build/（整个目录已 gitignore，不污染源码树）。
 
 dist:
   module: github.com/open-telemetry/opentelemetry-collector-contrib/cmd/otelcontribcol
-  name: otelcol-minimal
-  description: Local OpenTelemetry Collector Contrib binary, testing only.
+  name: otelcol-langfuse
+  description: Custom OpenTelemetry Collector distribution for Langfuse ingestion.
   version: 0.165.1-dev
-  output_path: ./output/otelcol-minimal
+  output_path: ../../../.build/ocb/otelcol-langfuse
 
 exporters:
   - gomod: go.opentelemetry.io/collector/exporter/debugexporter v0.165.0
@@ -20,10 +26,11 @@ exporters:
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/exporter/fileexporter v0.165.1
 
 processors:
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v0.165.1
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/local/langfuseprocessor v0.0.0
-    path: ./docs/custom/langfuse/processor
   - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.165.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v0.165.1
+  # 自研组件：path 相对仓库根目录解析，ocb 会在生成的 go.mod 里写入 replace 指令
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/local/langfuseprocessor v0.0.0
+    path: ./pkg/custom/langfuseprocessor
 
 receivers:
   - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.165.0
