@@ -20,6 +20,7 @@ Copy-Item (Join-Path $pkgDir "config") $stage -Recurse
 Copy-Item (Join-Path $pkgDir "start.sh") $stage
 Copy-Item (Join-Path $pkgDir "stop.sh") $stage
 Copy-Item (Join-Path $pkgDir "README.md") $stage
+Copy-Item (Join-Path $pkgDir "replay.py") $stage
 
 # 打 tar.gz（tar 会保留文件内容；权限由安装说明 chmod 处理）
 $version = "0.165.1"

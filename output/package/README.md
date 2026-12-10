@@ -77,6 +77,30 @@ tail -f logs/collector.log                   # 日志
 curl -s http://127.0.0.1:8888/metrics        # Prometheus 指标
 ```
 
+## 数据回放
+
+本地落盘的 `data/telemetry-*.json` 是 NDJSON（每行一个 OTLP JSON batch），可用包内 `replay.py` 回放到任意 Langfuse 环境：
+
+```bash
+# 回放 traces（把 <host>/<pk>/<sk> 换成目标环境实际值）
+python3 replay.py --host http://langfuse.example.com:13000 \
+    --pk pk-lf-xxx --sk sk-lf-xxx \
+    data/telemetry-*.json
+
+# 回放 metrics / logs
+python3 replay.py --host ... --pk ... --sk ... --signal metrics data/telemetry-*.json
+python3 replay.py --host ... --pk ... --sk ... --signal logs   data/telemetry-*.json
+
+# 只统计不发送
+python3 replay.py --host ... --pk ... --sk ... --dry-run data/telemetry-*.json
+```
+
+说明：
+
+- 脚本每 200 个 resourceSpans 合并为一个请求，gzip 压缩 + Basic 认证发送到 `{host}/api/public/otel/v1/<signal>`
+- 回放期间用 `curl http://127.0.0.1:8888/metrics | grep exporter_sent_spans` 观察发送量；在 Langfuse 侧用 traces/observations 数量变化确认入库
+- 大 payload 回放注意 Langfuse 侧 Kafka `max.message.bytes`（单条消息过大时 worker 会丢弃记录，需按 topic 调大上限）
+
 ## 端口清单
 
 | 端口 | 用途                     |
@@ -90,4 +114,6 @@ curl -s http://127.0.0.1:8888/metrics        # Prometheus 指标
 ## 版本
 
 - Collector: otelcol-minimal v0.165.1-dev（基于 OpenTelemetry Collector v0.165.0 core + contrib fileexporter v0.165.1）
+- 内置自定义 `langfuse_tree` processor：从 GENERATION span 的 `output.tool_calls` 自动合成 TOOL 子 span（Langfuse observations 中 type=TOOL）
 - 构建信息: CGO_ENABLED=0, linux/amd64, -trimpath -ldflags "-s -w"
+- 构建日期: 2026-12-08

@@ -18,6 +18,8 @@ receivers:
         endpoint: 0.0.0.0:3001
 
 processors:
+  # 从 GENERATION span 的 output.tool_calls 合成 TOOL 子 span（observations 中 type=TOOL）
+  langfuse_tree:
   batch:
     timeout: 5s
     send_batch_size: 512
@@ -84,7 +86,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [langfuse_tree, batch]
       exporters: [otlphttp/langfuse, file/local]
     metrics:
       receivers: [otlp]

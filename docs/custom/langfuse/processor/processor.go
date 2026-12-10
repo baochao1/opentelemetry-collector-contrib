@@ -273,7 +273,7 @@ func appendRequests(spans ptrace.SpanSlice, parent ptrace.Span, existing map[spa
 		child.SetStartTimestamp(parent.EndTimestamp())
 		child.SetEndTimestamp(parent.EndTimestamp())
 		attrs := child.Attributes()
-		attrs.PutStr(observation+"type", "event")
+		attrs.PutStr(observation+"type", "tool")
 		if len(args) > 0 {
 			var encoded string
 			if json.Unmarshal(args, &encoded) == nil && json.Valid([]byte(encoded)) {
