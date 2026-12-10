@@ -25,11 +25,33 @@ if ($task -eq "clean") {
 
 if ($task -ne "package") {
     Write-Host "==> [1/3] ocb 生成源码到 $ocbDir"
-    if (-not (Get-Command ocb -ErrorAction SilentlyContinue)) {
-        Write-Error "未找到 ocb，请先安装: go install go.opentelemetry.io/collector/cmd/builder@v0.165.0"
+    # ocb 的可执行文件由 `go install .../cmd/builder` 产出，文件名为 builder(.exe)；
+    # 优先用 PATH 里的 ocb，其次 ocb.exe / builder，最后回落到 $GOPATH/bin。
+    $ocbCmd = $null
+    foreach ($name in @("ocb", "ocb.exe", "builder", "builder.exe")) {
+        $found = Get-Command $name -ErrorAction SilentlyContinue
+        if ($found) { $ocbCmd = $found.Source; break }
     }
+    if (-not $ocbCmd) {
+        $goBin = (& go env GOPATH) + "\bin"
+        foreach ($name in @("ocb.exe", "builder.exe", "ocb", "builder")) {
+            $candidate = Join-Path $goBin $name
+            if (Test-Path $candidate) { $ocbCmd = $candidate; break }
+        }
+    }
+    if (-not $ocbCmd) {
+        Write-Error "未找到 ocb/builder，请先安装: go install go.opentelemetry.io/collector/cmd/builder@v0.165.0"
+    }
+    Write-Host "    使用: $ocbCmd"
     if (Test-Path $ocbDir) { Remove-Item $ocbDir -Recurse -Force }
-    ocb --config (Join-Path $root "cmd\custom\$distName\builder-config.yaml")
+    # ocb 用非递归 mkdir 创建 output_path 的末级目录，父目录必须预先存在
+    New-Item -ItemType Directory -Path (Split-Path -Parent $ocbDir) -Force | Out-Null
+    Push-Location $root
+    try {
+        & $ocbCmd --config (Join-Path $root "cmd\custom\$distName\builder-config.yaml")
+    } finally {
+        Pop-Location
+    }
     if ($LASTEXITCODE -ne 0) { Write-Error "ocb 生成失败" }
 
     Write-Host "==> [2/3] 交叉编译 linux/amd64"

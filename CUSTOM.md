@@ -129,6 +129,30 @@ go install go.opentelemetry.io/collector/cmd/builder@v0.165.0
 > **必须交叉编译**：`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`。脚本已内置；
 > 手工编译时遗漏会产出 Windows PE，部署到 Linux 报「无法执行二进制文件」。
 
+### 构建脚本的两个必要细节（实测踩坑）
+
+1. **`output_path` 相对当前工作目录解析**，不是相对 `builder-config.yaml`。
+   因此必须在仓库根目录执行 `ocb`，脚本已 `cd` 到根目录；配置里写 `./.build/...`。
+2. **ocb 用非递归 `mkdir` 创建 `output_path` 末级目录**，父目录不存在会报
+   `failed to create output path: mkdir ...: The system cannot find the path specified`。
+   脚本会预先创建 `.build/ocb`。
+3. **ocb 的可执行文件名是 `builder`**（`go install .../cmd/builder` 的产物），不是 `ocb`。
+   脚本按 `ocb` → `ocb.exe` → `builder` → `builder.exe` → `$GOPATH/bin` 依次查找。
+
+### 实测构建结果（2026-12-10）
+
+| 项 | 值 |
+|---|---|
+| ocb 版本 | v0.165.0 |
+| Go | go1.27.1 windows/amd64 |
+| ocb 生成耗时 | 约 55s（含下载模块） |
+| 产物 | `.build/otelcol-langfuse-0.165.1-linux-amd64.tar.gz`，15.1 MB |
+| 二进制 | ELF 64-bit LSB x86-64，47.9 MB，`CGO_ENABLED=0` |
+| 配置校验 | `otelcol-langfuse validate --config ...` 返回 0 |
+| 组件确认 | 二进制中含 `langfuse_tree` / `basicauth` / `fileexporter` / `otlphttp` |
+
+> 注意：`otelcol-langfuse` 没有 `--dry-run` flag，校验配置用 `validate` 子命令。
+
 ---
 
 ## 5. 修改定制逻辑后的验证

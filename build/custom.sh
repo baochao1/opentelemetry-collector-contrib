@@ -28,13 +28,28 @@ fi
 
 if [ "$TASK" != "package" ]; then
     echo "==> [1/3] ocb 生成源码到 $OCB_DIR"
-    command -v ocb >/dev/null 2>&1 || {
-        echo "[ERROR] 未找到 ocb，请先安装："
+    # ocb 的可执行文件由 `go install .../cmd/builder` 产出，文件名为 builder；
+    # 优先用 PATH 里的 ocb，其次 builder，最后回落到 $GOPATH/bin。
+    OCB=""
+    for name in ocb builder; do
+        if command -v "$name" >/dev/null 2>&1; then OCB="$(command -v "$name")"; break; fi
+    done
+    if [ -z "$OCB" ]; then
+        GO_BIN="$(go env GOPATH)/bin"
+        for name in ocb builder; do
+            if [ -x "$GO_BIN/$name" ]; then OCB="$GO_BIN/$name"; break; fi
+        done
+    fi
+    if [ -z "$OCB" ]; then
+        echo "[ERROR] 未找到 ocb/builder，请先安装："
         echo "  go install go.opentelemetry.io/collector/cmd/builder@v0.165.0"
         exit 1
-    }
+    fi
+    echo "    使用: $OCB"
     rm -rf "$OCB_DIR"
-    ocb --config "$ROOT/cmd/custom/$DIST_NAME/builder-config.yaml"
+    # ocb 用非递归 mkdir 创建 output_path 的末级目录，父目录必须预先存在
+    mkdir -p "$(dirname "$OCB_DIR")"
+    ( cd "$ROOT" && "$OCB" --config "$ROOT/cmd/custom/$DIST_NAME/builder-config.yaml" )
 
     echo "==> [2/3] 交叉编译 linux/amd64"
     (

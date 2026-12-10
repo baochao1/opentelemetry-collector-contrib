@@ -17,7 +17,8 @@ dist:
   name: otelcol-langfuse
   description: Custom OpenTelemetry Collector distribution for Langfuse ingestion.
   version: 0.165.1-dev
-  output_path: ../../../.build/ocb/otelcol-langfuse
+  # 相对当前工作目录（即仓库根目录）解析，不是相对本配置文件
+  output_path: ./.build/ocb/otelcol-langfuse
 
 exporters:
   - gomod: go.opentelemetry.io/collector/exporter/debugexporter v0.165.0

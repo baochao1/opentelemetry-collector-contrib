@@ -23,6 +23,7 @@ cmd/custom/otelcol-langfuse/
 前置：Go（见 `pkg/custom/langfuseprocessor/go.mod`，当前 go 1.26.0）与 ocb。
 
 ```bash
+# ocb 安装后二进制名是 builder（不是 ocb），脚本会自动找到它
 go install go.opentelemetry.io/collector/cmd/builder@v0.165.0
 ```
 
@@ -36,16 +37,25 @@ go install go.opentelemetry.io/collector/cmd/builder@v0.165.0
 powershell -File build/custom.ps1
 ```
 
-等价的手工步骤（便于排错）：
+等价的手工步骤（便于排错，**必须在仓库根目录执行**）：
 
 ```bash
 # 1) 生成源码到 .build/ocb/otelcol-langfuse
-ocb --config cmd/custom/otelcol-langfuse/builder-config.yaml
+#    output_path 相对当前工作目录解析；且 ocb 非递归 mkdir，父目录要先建好
+mkdir -p .build/ocb
+builder --config cmd/custom/otelcol-langfuse/builder-config.yaml
 
 # 2) 交叉编译（GOOS/GOARCH 不可省）
 cd .build/ocb/otelcol-langfuse
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
   go build -trimpath -ldflags "-s -w" -o otelcol-langfuse-linux-amd64 .
+```
+
+校验配置（无 `--dry-run` flag，用 `validate` 子命令）：
+
+```bash
+LANGFUSE_HOST=http://127.0.0.1:3000 LANGFUSE_PUBLIC_KEY=pk LANGFUSE_SECRET_KEY=sk \
+  otelcol-langfuse validate --config config/otel-collector-config.yaml
 ```
 
 产物：
